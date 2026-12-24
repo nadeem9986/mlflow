@@ -36,6 +36,8 @@ except ImportError:
 
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.utils.otlp import (
+    _get_otlp_metrics_endpoint,
+    _get_otlp_traces_endpoint,
     decompress_otlp_body,
     get_otlp_exporter,
     should_use_otlp_exporter,
@@ -423,3 +425,49 @@ def test_set_otel_proto_anyvalue_sanitizes_lone_surrogate_dict_key():
 
     assert value.kvlist_value.values[0].key == "bad?"
     assert value.kvlist_value.values[0].value.string_value == "ok"
+
+
+@pytest.mark.parametrize(
+    ("protocol", "base_endpoint", "expected"),
+    [
+        # OTLP/gRPC endpoints are gRPC targets: the signal path must not be appended.
+        ("grpc", "otel-collector:4317", "otel-collector:4317"),
+        ("grpc", "http://otel-collector:4317", "http://otel-collector:4317"),
+        ("http/protobuf", "http://otel-collector:4318", "http://otel-collector:4318/v1/traces"),
+        ("http/protobuf", "http://otel-collector:4318/", "http://otel-collector:4318/v1/traces"),
+    ],
+)
+def test_traces_endpoint_from_base_endpoint(protocol, base_endpoint, expected, monkeypatch):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", raising=False)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", base_endpoint)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", protocol)
+
+    assert _get_otlp_traces_endpoint() == expected
+
+
+@pytest.mark.parametrize(
+    ("protocol", "base_endpoint", "expected"),
+    [
+        ("grpc", "otel-collector:4317", "otel-collector:4317"),
+        ("http/protobuf", "http://otel-collector:4318", "http://otel-collector:4318/v1/metrics"),
+        ("http/protobuf", "http://otel-collector:4318/", "http://otel-collector:4318/v1/metrics"),
+    ],
+)
+def test_metrics_endpoint_from_base_endpoint(protocol, base_endpoint, expected, monkeypatch):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", raising=False)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", base_endpoint)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", protocol)
+
+    assert _get_otlp_metrics_endpoint() == expected
+
+
+def test_signal_specific_endpoints_are_used_as_is(monkeypatch):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4318")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "otel-collector:4317")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "otel-collector:4318/v1/metrics")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+
+    assert _get_otlp_traces_endpoint() == "otel-collector:4317"
+    assert _get_otlp_metrics_endpoint() == "otel-collector:4318/v1/metrics"
