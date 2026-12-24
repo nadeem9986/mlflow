@@ -22,6 +22,7 @@ MLFLOW_EXPERIMENT_ID_HEADER = "x-mlflow-experiment-id"
 MLFLOW_RUN_ID_HEADER = "x-mlflow-run-id"
 OTLP_TRACES_PATH = "/v1/traces"
 OTLP_METRICS_PATH = "/v1/metrics"
+_OTLP_HTTP_PROTOCOL = "http/protobuf"
 
 
 def build_otlp_headers(experiment_id: str) -> dict[str, str]:
@@ -96,13 +97,13 @@ def _get_otlp_traces_endpoint() -> str | None:
 
     Per the OTel spec:
     - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: Full URL used as-is
-    - OTEL_EXPORTER_OTLP_ENDPOINT: Base URL, requires appending signal path
+    - OTEL_EXPORTER_OTLP_ENDPOINT: Base URL, requires appending the signal path for OTLP/HTTP only
     """
     if traces_endpoint := os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
         return traces_endpoint
 
     if base_endpoint := os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
-        return base_endpoint.rstrip("/") + OTLP_TRACES_PATH
+        return _append_signal_path(base_endpoint, OTLP_TRACES_PATH, _get_otlp_protocol())
 
     return None
 
@@ -113,15 +114,28 @@ def _get_otlp_metrics_endpoint() -> str | None:
 
     Per the OTel spec:
     - OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: Full URL used as-is
-    - OTEL_EXPORTER_OTLP_ENDPOINT: Base URL, requires appending signal path
+    - OTEL_EXPORTER_OTLP_ENDPOINT: Base URL, requires appending the signal path for OTLP/HTTP only
     """
     if metrics_endpoint := os.environ.get("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"):
         return metrics_endpoint
 
     if base_endpoint := os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
-        return base_endpoint.rstrip("/") + OTLP_METRICS_PATH
+        return _append_signal_path(base_endpoint, OTLP_METRICS_PATH, _get_otlp_metrics_protocol())
 
     return None
+
+
+def _append_signal_path(base_endpoint: str, signal_path: str, protocol: str) -> str:
+    """
+    Build a per-signal endpoint from the shared OTLP base endpoint.
+
+    The OTel spec appends the signal path (``/v1/traces``, ``/v1/metrics``) only for OTLP/HTTP.
+    For OTLP/gRPC the endpoint is used as it is: gRPC targets are ``host:port``, so appending a
+    path produces a target gRPC cannot resolve (e.g. ``collector:4317/v1/traces``).
+    """
+    if protocol == _OTLP_HTTP_PROTOCOL:
+        return base_endpoint.rstrip("/") + signal_path
+    return base_endpoint
 
 
 def _get_otlp_protocol(default_value: str = "grpc") -> str:
